@@ -4,10 +4,38 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
+
+func testR2Config(t *testing.T, endpoint string) Config {
+	t.Setenv("AWS_PROFILE", "")
+	t.Setenv("AWS_DEFAULT_PROFILE", "")
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", os.DevNull)
+	return Config{
+		R2Endpoint:      endpoint,
+		R2AccessKey:     "test-key",
+		R2SecretKey:     "test-secret",
+		R2Region:        "auto",
+		R2Bucket:        "images",
+		R2PublicBaseURL: "https://cdn.example.com",
+	}
+}
+
+func TestNewR2ClientWithLoneQuoteInSharedConfig(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(configPath, []byte("[default]\nregion = '\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", configPath)
+
+	if _, err := NewR2Client(testR2Config(t, "https://r2.example.com")); err != nil {
+		t.Fatalf("initialize R2 with an explicit region: %v", err)
+	}
+}
 
 func TestR2UploadRetriesThrottledScreenshot(t *testing.T) {
 	var attempts atomic.Int32
@@ -28,15 +56,9 @@ func TestR2UploadRetriesThrottledScreenshot(t *testing.T) {
 	}))
 	defer server.Close()
 
+	t.Setenv("AWS_CONFIG_FILE", os.DevNull)
 	t.Setenv("AWS_MAX_ATTEMPTS", "2")
-	client, err := NewR2Client(Config{
-		R2Endpoint:      server.URL,
-		R2AccessKey:     "test-key",
-		R2SecretKey:     "test-secret",
-		R2Region:        "auto",
-		R2Bucket:        "images",
-		R2PublicBaseURL: "https://cdn.example.com",
-	})
+	client, err := NewR2Client(testR2Config(t, server.URL))
 	if err != nil {
 		t.Fatal(err)
 	}
