@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# Only obsolete revisions of the same PR can cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -38,14 +43,20 @@ jobs:
             exit 1
           fi
 
-      - name: Vet
-        run: go vet ./...
+      # The scanner is independent of the app module. Keep the latest
+      # scanner and check its installation before using it.
+      - name: Vet and install govulncheck
+        shell: bash
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest &
+          scanner=$!
+          failed=0
+          go vet ./... || failed=1
+          wait "$scanner" || failed=1
+          exit "$failed"
 
       - name: Test
         run: go test ./...
-
-      - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@latest
 
       - name: Vulnerability scan
         run: govulncheck ./...
